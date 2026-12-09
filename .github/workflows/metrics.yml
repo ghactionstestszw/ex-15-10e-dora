@@ -18,22 +18,43 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            // TODO 1: load ALL completed runs of deploy.yml from the last 30 days
-            //         (github.paginate + github.rest.actions.listWorkflowRuns, workflow_id: 'deploy.yml')
-            //         Do NOT list runs of every workflow — metrics.yml must not count itself.
-            // TODO 2: deployments = successful runs; type = first word of run.display_title
-            //         sort by run_started_at
-            // TODO 3: change lead time = updated_at - head_commit.timestamp (change deployments, median, minutes)
-            // TODO 4: a change deployment immediately followed by a rollback = failed change
-            //         change_fail_rate = failed changes / change deployments * 100
-            //         recovery_min = median(rollback.updated_at - failed change.updated_at)
-            // TODO 5: rework_rate = rollbacks / deployments * 100
-            core.setOutput('deployments', 0);
-            core.setOutput('failed_runs', 0);
-            core.setOutput('lead_time_min', 0);
-            core.setOutput('change_fail_rate', 0);
-            core.setOutput('recovery_min', 0);
-            core.setOutput('rework_rate', 0);
+            const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              owner: context.repo.owner, repo: context.repo.repo,
+              workflow_id: 'deploy.yml', status: 'completed', created: `>=${since}`, per_page: 100,
+            });
+
+            const deploys = runs
+              .filter(r => r.conclusion === 'success')
+              .map(r => ({
+                type: r.display_title.split(' ')[0],          // change | rollback | hotfix
+                committed: new Date(r.head_commit.timestamp),
+                started: new Date(r.run_started_at),
+                deployed: new Date(r.updated_at),
+              }))
+              .sort((a, b) => a.started - b.started);
+
+            const changes = deploys.filter(d => d.type === 'change');
+            const median = a => { const s = [...a].sort((x, y) => x - y); const n = s.length;
+              return n === 0 ? 0 : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+
+            // Change lead time: commit -> deployed, change deployments only
+            const lead = median(changes.map(d => (d.deployed - d.committed) / 60000));
+
+            // Change fail rate + recovery time: a change immediately followed by a rollback/hotfix
+            const recoveries = [];
+            deploys.forEach((d, i) => {
+              const next = deploys[i + 1];
+              if (d.type === 'change' && next && next.type !== 'change') recoveries.push((next.deployed - d.deployed) / 60000);
+            });
+            const pct = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;
+
+            core.setOutput('deployments', deploys.length);
+            core.setOutput('failed_runs', runs.filter(r => r.conclusion === 'failure').length);
+            core.setOutput('lead_time_min', Math.round(lead));
+            core.setOutput('change_fail_rate', pct(recoveries.length, changes.length));
+            core.setOutput('recovery_min', Math.round(median(recoveries)));
+            core.setOutput('rework_rate', pct(deploys.length - changes.length, deploys.length));
 
       - name: DORA summary
         env:
