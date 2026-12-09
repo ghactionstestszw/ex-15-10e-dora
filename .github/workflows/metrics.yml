@@ -1,0 +1,67 @@
+name: DORA metrics
+
+on:
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  dora:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compute DORA metrics
+        id: dora
+        uses: actions/github-script@v9
+        with:
+          script: |
+            // TODO 1: load ALL completed runs of deploy.yml from the last 30 days
+            //         (github.paginate + github.rest.actions.listWorkflowRuns, workflow_id: 'deploy.yml')
+            //         Do NOT list runs of every workflow — metrics.yml must not count itself.
+            // TODO 2: deployments = successful runs; type = first word of run.display_title
+            //         sort by run_started_at
+            // TODO 3: change lead time = updated_at - head_commit.timestamp (change deployments, median, minutes)
+            // TODO 4: a change deployment immediately followed by a rollback = failed change
+            //         change_fail_rate = failed changes / change deployments * 100
+            //         recovery_min = median(rollback.updated_at - failed change.updated_at)
+            // TODO 5: rework_rate = rollbacks / deployments * 100
+            core.setOutput('deployments', 0);
+            core.setOutput('failed_runs', 0);
+            core.setOutput('lead_time_min', 0);
+            core.setOutput('change_fail_rate', 0);
+            core.setOutput('recovery_min', 0);
+            core.setOutput('rework_rate', 0);
+
+      - name: DORA summary
+        env:
+          DEPLOYMENTS: ${{ steps.dora.outputs.deployments }}
+          FAILED_RUNS: ${{ steps.dora.outputs.failed_runs }}
+          LEAD: ${{ steps.dora.outputs.lead_time_min }}
+          CFR: ${{ steps.dora.outputs.change_fail_rate }}
+          RECOVERY: ${{ steps.dora.outputs.recovery_min }}
+          REWORK: ${{ steps.dora.outputs.rework_rate }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## DORA metrics — last 30 days
+
+          | Metric | Value |
+          |--------|-------|
+          | Deployment frequency | $DEPLOYMENTS deployments (failed runs ignored: $FAILED_RUNS) |
+          | Change lead time (median) | $LEAD min |
+          | Change fail rate | $CFR % |
+          | Failed deployment recovery time (median) | $RECOVERY min |
+          | Deployment rework rate | $REWORK % |
+          EOF
+
+      - name: Check against the answer key
+        env:
+          DEPLOYMENTS: ${{ steps.dora.outputs.deployments }}
+          CFR: ${{ steps.dora.outputs.change_fail_rate }}
+          REWORK: ${{ steps.dora.outputs.rework_rate }}
+        run: |
+          test "$DEPLOYMENTS" = "7"  || { echo "::error::deployments=$DEPLOYMENTS, expected 7"; exit 1; }
+          test "$CFR" = "40"         || { echo "::error::change fail rate=$CFR, expected 40"; exit 1; }
+          test "$REWORK" = "28.6"    || { echo "::error::rework rate=$REWORK, expected 28.6"; exit 1; }
