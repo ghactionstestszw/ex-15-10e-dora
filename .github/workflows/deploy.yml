@@ -1,0 +1,32 @@
+name: Deploy
+run-name: "${{ inputs.type }} deploy of ${{ github.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      type:
+        type: choice
+        options: [change, rollback]
+        default: change
+      fail:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy
+        env:
+          DEPLOY_TYPE: ${{ inputs.type }}
+          SHOULD_FAIL: ${{ inputs.fail }}
+        run: |
+          echo "Deploying $GITHUB_SHA ($DEPLOY_TYPE)"
+          if [ "$SHOULD_FAIL" = "true" ]; then
+            echo "::error::Deployment failed before reaching production"
+            exit 1
+          fi
